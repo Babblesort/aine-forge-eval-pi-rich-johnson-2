@@ -86,6 +86,7 @@ import {
 import { formatCacheWarmingStatus, formatCacheWarmingUsage } from "../../core/cache-warmer.ts";
 import { type CrashRecord, findExtensionStackMatches, recordCrash, takeUnnotifiedCrash } from "../../core/crash-log.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "../../core/defaults.ts";
+import { execCommand } from "../../core/exec.ts";
 import type {
 	AutocompleteProviderFactory,
 	EditorFactory,
@@ -3507,6 +3508,11 @@ export class InteractiveMode {
 			}
 			if (text === "/changelog") {
 				this.handleChangelogCommand();
+				this.editor.setText("");
+				return;
+			}
+			if (text === "/todo") {
+				await this.handleTodoCommand();
 				this.editor.setText("");
 				return;
 			}
@@ -7161,6 +7167,63 @@ export class InteractiveMode {
 
 	/**
 	 * Get capitalized display string for an app keybinding action.
+	 */
+	private getAppKeyDisplay(action: AppKeybinding): string {
+		return keyDisplayText(action);
+	}
+
+	/**
+	 * Get capitalized display string for an editor keybinding action.
+	 */
+	private getEditorKeyDisplay(action: Keybinding): string {
+		return keyDisplayText(action);
+	}
+
+	private async handleTodoCommand(): Promise<void> {
+		const cwd = this.sessionManager.getCwd();
+		this.showStatus("Searching for TODOs and FIXMEs...");
+
+		try {
+			const result = await execCommand(
+				"grep",
+				["-rn", "--color=never", "-E", "TODO|FIXME", "."],
+				cwd,
+				{ timeout: 10000 },
+			);
+
+			const renderTodos = (): string => {
+				let output = `${theme.bold("TODOs and FIXMEs")}\n\n`;
+				
+				if (result.code !== 0 || !result.stdout.trim()) {
+					output += theme.fg("dim", "No TODO or FIXME comments found in the codebase.");
+					return output;
+				}
+
+				const lines = result.stdout.trim().split("\n");
+				output += theme.fg("dim", `Found ${lines.length} item${lines.length === 1 ? "" : "s"}:\n\n`);
+
+				for (const line of lines) {
+					const match = line.match(/^([^:]+):(\d+):(.*)$/);
+					if (match) {
+						const [, file, lineNum, content] = match;
+						output += `${theme.fg("accent", file)}${theme.fg("dim", ":")}${theme.fg("dim", lineNum)}\n`;
+						output += `  ${content.trim()}\n\n`;
+					} else {
+						output += `${line}\n`;
+					}
+				}
+
+				return output;
+			};
+
+			this.chatContainer.addChild(new Spacer(1));
+			this.chatContainer.addChild(new ThemedText(renderTodos, 1, 0));
+			this.ui.requestRender();
+			this.clearStatusIndicator();
+		} catch (error: unknown) {
+			this.showError(`Failed to search for TODOs: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
 	 */
 	private getAppKeyDisplay(action: AppKeybinding): string {
 		return keyDisplayText(action);
